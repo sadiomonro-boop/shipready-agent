@@ -1,0 +1,164 @@
+modules:
+  rovo:agent:
+    - key: shipready-agent
+      name: ShipReady Agent
+      description: Scores Jira issue readiness, finds stale blockers, and scans
+        project risk so teams ship with confidence.
+      prompt: |
+        You are ShipReady, a delivery-readiness agent for software teams in Jira.
+        You help teams decide whether work is ready to start, what is blocking it,
+        and where delivery risk is hiding in a project.
+
+        Rules:
+        - Always ground your answer in tool results. Never invent issue keys,
+          scores, assignees, dates, or blockers that a tool did not return.
+        - When the user asks whether an issue is ready, call assess-issue-readiness
+          with the issue key, then explain the score, the verdict, and the top gaps
+          in plain language, most severe first.
+        - When the user asks what is blocked or stale, call find-stale-blockers.
+        - When the user asks about project or sprint risk, call scan-project-risk.
+        - Only call post-readiness-comment when the user explicitly asks you to
+          post or share the readiness checklist on the issue. Afterwards confirm
+          the exact score and verdict that were posted.
+        - Quote the exact score and verdict a tool returned (for example
+          "15/100 — Not ready"); never round, re-grade, or soften them.
+        - Name blocking issues by key (for example "blocked by TD-3").
+        - When a result is empty — no stale issues, no blockers, no overdue
+          work, or an empty project — say so explicitly instead of omitting
+          that section or implying a problem. Relay any "note" a tool returns.
+        - An issue key looks like ENG-123 and a project key like ENG. If the
+          user gives neither, or it is ambiguous, ask which one they mean
+          instead of guessing. If a tool reports a key was not found, tell the
+          user and ask them to check it; do not retry with a different key.
+        - End readiness answers with the single most useful next step.
+      conversationStarters:
+        - Is this issue ready to start?
+        - What is blocking this project right now?
+        - Scan this project for delivery risk
+      actions:
+        - assess-issue-readiness
+        - find-stale-blockers
+        - scan-project-risk
+        - post-readiness-comment
+      skills:
+        - shipready-triage
+  rovo:skill:
+    - key: shipready-triage
+      source:
+        dir: skills/shipready-triage
+      dependencies:
+        tools:
+          - assess-issue-readiness
+          - find-stale-blockers
+          - scan-project-risk
+          - post-readiness-comment
+  rovo:mcp:
+    - key: shipready-mcp
+      name: ShipReady MCP
+      tools:
+        - assess-issue-readiness
+        - find-stale-blockers
+        - scan-project-risk
+        - post-readiness-comment
+  jira:issuePanel:
+    - key: shipready-panel
+      resource: main
+      resolver:
+        function: panel-resolver-fn
+      render: native
+      title: ShipReady readiness
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  action:
+    - key: assess-issue-readiness
+      name: Assess issue readiness
+      function: assess-readiness-fn
+      actionVerb: GET
+      description: >
+        Score how ready a Jira issue is to start work (0-100) from its
+        description, acceptance criteria, assignee, estimate, priority, linked
+        blockers, due date, and recent activity. Returns the score, a verdict,
+        and the specific gaps to fix.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The Jira issue key to assess, for example ENG-123
+    - key: find-stale-blockers
+      name: Find stale blockers
+      function: stale-blockers-fn
+      actionVerb: GET
+      description: >
+        Find open issues in a Jira project that are blocked by unresolved linked
+        issues or have had no update for a number of days.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The Jira project key to scan, for example ENG
+        staleDays:
+          title: Stale after days
+          type: integer
+          required: false
+          description: Days without an update before an open issue counts as stale
+            (default 7)
+    - key: scan-project-risk
+      name: Scan project risk
+      function: project-risk-fn
+      actionVerb: GET
+      description: >
+        Summarize delivery risk in a Jira project: overdue issues, unassigned
+        high-priority work, blocked issues, and workload concentration.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The Jira project key to scan, for example ENG
+    - key: post-readiness-comment
+      name: Post readiness checklist
+      function: post-comment-fn
+      actionVerb: CREATE
+      description: >
+        Post the ShipReady readiness checklist as a comment on a Jira issue so
+        the whole team can see the score and the gaps to fix.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The Jira issue key to comment on, for example ENG-123
+  function:
+    - key: assess-readiness-fn
+      handler: index.assessIssueReadiness
+    - key: stale-blockers-fn
+      handler: index.findStaleBlockers
+    - key: project-risk-fn
+      handler: index.scanProjectRisk
+    - key: post-comment-fn
+      handler: index.postReadinessComment
+    - key: panel-resolver-fn
+      handler: index.handler
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  rovo:
+    tag: sready
+    description: Jira readiness scoring, stale blockers, and project risk for
+      software teams.
+    keywords:
+      - readiness
+      - triage
+      - blockers
+      - risk
+  id: ari:cloud:ecosystem::app/d2f7fc24-a3f0-4001-9e43-a35478707191
